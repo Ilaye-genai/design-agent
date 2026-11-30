@@ -3,9 +3,8 @@
 What the agent is built from. Track: Open Track.
 
 ## Models (all through OpenRouter)
-- Agent, critic and speech to text: `google/gemini-4-neon` by default (multimodal). Change with `MODEL`, `CRITIC_MODEL` and `STT_MODEL` in `.env`.
+- Agent, critic and speech to text: `google/gemini-4-neon` by default (multimodal), routed through OpenRouter to Google AI Studio's Flex tier with reasoning on. `google/gemini-4-hydrogen` is enough for simpler parts. Change with `MODEL`, `CRITIC_MODEL`, `STT_MODEL`, `PROVIDER_ONLY` and `ALLOW_FALLBACKS` in `.env`.
 - Optional: ScaleDown (`langchain-scaledown`) to summarise long conversations.
-- You can create a free scaledown account here and get 1 million tokens for free https://scaledown.ai/
 
 ## Stack
 Python, LangChain, LangGraph and deepagents (agent loop), FastAPI (UI server), pywin32 (SOLIDWORKS COM API), Pillow, a plain HTML and JavaScript page for the UI, LangSmith for tracing. It runs on a Windows machine or Azure VM with SOLIDWORKS installed.

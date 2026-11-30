@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 
+import costs
 from dotenv import load_dotenv
 from PIL import Image
 from langchain_openai import ChatOpenAI
@@ -65,9 +66,6 @@ def body_for(name):
 S = {"design": None, "session": 1}
 STATE = {"busy": False, "ran_code": False, "save_ok": False}
 STOP = threading.Event()
-COST = {"agent": 0.0, "critic": 0.0, "speech": 0.0, "calls": 0, "missing": 0}
-COST_LOCK = threading.Lock()
-COST_BY_ID = {}  # cost of each model call, keyed by the message id (backup lookup)
 
 
 def dpath(*parts):
@@ -77,7 +75,7 @@ def dpath(*parts):
 def new_design():
     S["design"] = time.strftime("%Y%m%d-%H%M%S")
     S["session"] = 1
-    COST.update(agent=0.0, critic=0.0, speech=0.0, calls=0, missing=0)
+    costs.reset()
     os.makedirs(dpath("runs"), exist_ok=True)
     os.makedirs(dpath("refs"), exist_ok=True)
 
@@ -448,62 +446,11 @@ def get_design_principles() -> str:
 
 
 # ------------------------------------------------------------ cost (OpenRouter)
-# OpenRouter puts the dollar cost of every call in the response's usage.cost field.
-def add_cost(source, amount):
-    with COST_LOCK:
-        COST[source] += float(amount)
-        COST["calls"] += 1
-        try:
-            write_json(dpath("cost.json"), COST)
-        except OSError:
-            pass
-
-
-def cost_summary():
-    with COST_LOCK:
-        return dict(COST)
-
-
-class CostTracker(BaseCallbackHandler):
-    def __init__(self, source):
-        self.source = source
-
-    def on_llm_end(self, response, **kwargs):
-        cost = ((response.llm_output or {}).get("token_usage") or {}).get("cost")
-        if cost is None:
-            try:
-                cost = response.generations[0][0].message.response_metadata["token_usage"]["cost"]
-            except Exception:
-                cost = None
-        if isinstance(cost, (int, float)):
-            add_cost(self.source, cost)
-            try:
-                if len(COST_BY_ID) > 200:
-                    COST_BY_ID.clear()
-                COST_BY_ID[response.generations[0][0].message.id] = cost
-            except Exception:
-                pass
-        else:
-            with COST_LOCK:
-                COST["missing"] += 1
-
-
-def over_budget():
-    with COST_LOCK:
-        spent = COST["agent"] + COST["critic"] + COST["speech"]
-    if spent > MAX_COST_USD:
-        emit("error", text=f"Cost cap reached (${spent:.2f} of ${MAX_COST_USD:.2f}) for this design, so the agent was stopped. Raise MAX_COST_USD in .env to continue.")
-        return True
-    return False
-
-
-def message_cost(m):
-    """Dollar cost of the model call that produced this AI message, or None."""
-    usage = (getattr(m, "response_metadata", None) or {}).get("token_usage") or {}
-    cost = usage.get("cost")
-    if cost is None:
-        cost = COST_BY_ID.pop(getattr(m, "id", None), None)
-    return cost if isinstance(cost, (int, float)) else None
+# All cost logic lives in costs.py.
+costs.configure(emit=emit, max_cost=MAX_COST_USD, folder=lambda: dpath(), openrouter_url=OPENROUTER_URL)
+cost_summary = costs.summary
+over_budget = costs.over_budget
+message_stats = costs.message_stats
 
 
 # --------------------------------------------------------------------- agent
@@ -512,7 +459,7 @@ register_harness_profile(
     HarnessProfile(general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)),
 )
 model = ChatOpenAI(model=MODEL_NAME, api_key=API_KEY, base_url=OPENROUTER_URL,
-                   extra_body=body_for(MODEL_NAME), callbacks=[CostTracker("agent")])
+                   extra_body=body_for(MODEL_NAME), callbacks=[costs.CostTracker("agent", MODEL_NAME)])
 
 SYSTEM_PROMPT = """You design parts in SOLIDWORKS by writing Python that uses pywin32 and the SOLIDWORKS COM API.
 
@@ -598,15 +545,15 @@ def handle_update(update):
             if kind == "ai":
                 calls = getattr(m, "tool_calls", None) or []
                 t = text_of(m.content).strip()
-                cost = message_cost(m)
+                stats = message_stats(m)
                 if t:
-                    emit("agent", text=t, cost=cost)
+                    emit("agent", text=t, **stats)
                     if not calls:
                         final = t
                 for i, c in enumerate(calls):
                     args = {k: (str(v)[:6000]) for k, v in (c.get("args") or {}).items()}
                     # A step with no text carries its call's cost on the first tool call.
-                    emit("tool_call", name=c["name"], args=args, cost=cost if (i == 0 and not t) else None)
+                    emit("tool_call", name=c["name"], args=args, **(stats if (i == 0 and not t) else {}))
             elif kind == "tool":
                 emit("tool_result", name=getattr(m, "name", ""), text=text_of(m.content)[:1500])
     return final
@@ -637,7 +584,7 @@ def stream_agent(content):
 
 # -------------------------------------------------------------------- critic
 critic_llm = ChatOpenAI(model=CRITIC_MODEL, api_key=API_KEY, base_url=OPENROUTER_URL,
-                        extra_body=body_for(CRITIC_MODEL), callbacks=[CostTracker("critic")])
+                        extra_body=body_for(CRITIC_MODEL), callbacks=[costs.CostTracker("critic", CRITIC_MODEL)])
 
 CRITIC_PROMPT = """You are a strict reviewer of CAD work. An agent built a part in SOLIDWORKS and says it is finished. Decide whether the work really satisfies what the user asked for.
 
@@ -713,14 +660,13 @@ def transcribe(wav_bytes):
     )
     r.raise_for_status()
     data = r.json()
-    cost = (data.get("usage") or {}).get("cost")
-    if isinstance(cost, (int, float)):
-        add_cost("speech", cost)
+    costs.add_call("speech", STT_MODEL, data.get("usage"))
     return data["choices"][0]["message"]["content"].strip()
 
 
 # ------------------------------------------------------------------ request
 def run_request(text, blobs):
+    started = time.time()
     try:
         paths = save_images(blobs) if blobs else []
         save_request(text, len(paths))
@@ -743,16 +689,20 @@ def run_request(text, blobs):
                 emit("final")
                 break
             emit("status", text="Checking the result with the critic.")
-            critic_before = cost_summary()["critic"]
+            before = cost_summary()
             c = critique(final)
-            critic_cost = cost_summary()["critic"] - critic_before
+            after = cost_summary()
+            critic_cost = after["critic"] - before["critic"]
+            critic_tokens = after["critic_tokens"] - before["critic_tokens"]
+            critic_seconds = after["critic_seconds"] - before["critic_seconds"]
             if c.get("note"):
                 emit("status", text=c["note"])
                 emit("final")
                 break
             verdict = c.get("verdict")
             emit("critic", verdict=verdict, missing=c.get("missing", []),
-                 round=round_no + 1, rounds=MAX_CRITIC_ROUNDS + 1, cost=critic_cost)
+                 round=round_no + 1, rounds=MAX_CRITIC_ROUNDS + 1, cost=critic_cost,
+                 tokens=critic_tokens, seconds=round(critic_seconds, 1))
             if verdict == "incomplete" and round_no < MAX_CRITIC_ROUNDS:
                 content = feedback_message(c)
                 continue
@@ -761,6 +711,7 @@ def run_request(text, blobs):
     except Exception:
         emit("error", text=traceback.format_exc()[-1500:])
     finally:
+        emit("status", text=f"This request took {time.time() - started:.0f} seconds.")
         STATE["busy"] = False
         emit("idle")
 

@@ -160,13 +160,13 @@ function render(e) {
     steps = 0; const d = put("msg user");
     if (e.thumbs && e.thumbs.length) { const g = el("div", "thumbs"); e.thumbs.forEach(u => { const i = el("img"); i.src = u; i.alt = "Attached reference image"; g.appendChild(i); }); d.appendChild(g); }
     d.appendChild(document.createTextNode(e.text));
-  } else if (e.kind === "agent") { const d = put("msg agent"); d.appendChild(md(e.text)); addCost(d, e.cost); }
-  else if (e.kind === "tool_call") { steps++; const a = e.args || {}; fold((e.name === "run_python" ? "Ran code" : "Used " + e.name) + (typeof e.cost === "number" ? " (" + usd(e.cost) + ")" : ""), a.code || JSON.stringify(a, null, 1)); }
+  } else if (e.kind === "agent") { const d = put("msg agent"); d.appendChild(md(e.text)); addCost(d, e); }
+  else if (e.kind === "tool_call") { steps++; const a = e.args || {}; fold((e.name === "run_python" ? "Ran code" : "Used " + e.name) + (stats(e) ? " (" + stats(e) + ")" : ""), a.code || JSON.stringify(a, null, 1)); }
   else if (e.kind === "tool_result") fold("Result", e.text);
   else if (e.kind === "critic") {
     const d = put("msg critic " + e.verdict, {complete: "The critic checked the model and it matches your request.", incomplete: "The critic found problems (check " + e.round + " of " + e.rounds + "), so the agent is going back to fix them.", needs_user: "The agent is waiting on you."}[e.verdict] || "Critic");
     if (e.missing && e.missing.length) { const u = el("ul"); e.missing.forEach(m => u.appendChild(el("li", "", m))); d.appendChild(u); }
-    addCost(d, e.cost);
+    addCost(d, e);
   } else if (e.kind === "error") put("err", e.text);
   else if (e.kind === "new_design") { [...log.children].forEach(c => c !== typing && c.remove()); $("empty").hidden = false; put("note", "New design started."); setMeta(); }
   else if (e.kind === "status") put("note", e.text);
@@ -186,10 +186,22 @@ async function poll() {
   } catch (_) {}
   setTimeout(poll, 900);
 }
-function addCost(d, c) { if (typeof c === "number") d.appendChild(el("span", "mc", usd(c))); }
+function stats(e) {
+  const p = [];
+  if (typeof e.cost === "number") p.push(usd(e.cost));
+  if (e.tokens > 0) p.push(e.tokens.toLocaleString() + " tokens");
+  if (e.seconds > 0) p.push(e.seconds + " s");
+  return p.join(", ");
+}
+function addCost(d, e) { const s = stats(e); if (s) d.appendChild(el("span", "mc", s)); }
 const usd = n => "$" + (n < 1 ? n.toFixed(4) : n.toFixed(2));
 function showCost(c) {
-  $("cost").textContent = "Cost for this design: " + usd(c.agent + c.critic + c.speech) + " (agent " + usd(c.agent) + ", critic " + usd(c.critic) + ", speech " + usd(c.speech) + ")" + (c.missing ? ", " + c.missing + " call(s) reported no cost" : "");
+  const total = c.agent + c.critic + c.speech, est = c.estimated || 0;
+  const differs = est && Math.abs(est - total) > 0.05 * Math.max(est, total);
+  $("cost").textContent = "Cost for this design: " + usd(total) + " (agent " + usd(c.agent) + ", critic " + usd(c.critic) + ", speech " + usd(c.speech) + ")"
+    + (differs ? ", list-price estimate " + usd(est) : "")
+    + (c.tokens ? ", " + c.tokens.toLocaleString() + " tokens, " + Math.round(c.seconds) + " s of model time" : "")
+    + (c.missing ? ", " + c.missing + " call(s) reported no cost" : "");
 }
 async function setMeta() {
   const r = await api("/api/state");
