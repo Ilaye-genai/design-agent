@@ -165,12 +165,12 @@ repo folder/
 
 ## Limits
 
-- SOLIDWORKS is needed to run a design from start to finish. Without it, see `https://www.youtube.com/watch?v=3skrQ1B4AmY` (a recorded run) and the demo video.
-- The agent can still loop on hard geometry. The step, session and cost caps stop it but do not prevent it.
-- The critic judges from pictures plus the bounding box and volume, so it cannot check fine dimensions.
+- SOLIDWORKS is needed to run a design from start to finish. See `https://www.youtube.com/watch?v=3skrQ1B4AmY` (a recorded run) and the demo video.
+- More complicated designs take longer time and burn more tokens.
+- The critic judges from pictures plus the bounding box and volume, so it cannot check fine dimensions. However, explicitly telling the generator agent about your design does the work on in most cases. 
 - Built and tested for single parts, not assemblies.
-- Design quality depends on the model. Weaker models fail more often on complex parts.
-- Traces sent to LangSmith include prompts, code and images.
+- Design quality depends on the model. Weaker models may require more time to complete a design
+  
 
 ## License
 
