@@ -9,6 +9,8 @@ captures/
 .vscode/
 .langgraph_api/
 saved_designs/
+core.py.bak
+core.py.bak2
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
