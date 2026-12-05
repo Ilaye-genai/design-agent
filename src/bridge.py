@@ -10,8 +10,8 @@ import time
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-# Put the SAME secret here that is in your laptop's .env as BRIDGE_SECRET.
-SECRET = "you_will_never_guess_what@3trails"
+# Put the SAME secret here that is in your laptop's 
+SECRET = os.getenv("SECRET")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS_DIR = os.path.join(HERE, "runs")
