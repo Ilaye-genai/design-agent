@@ -25,7 +25,6 @@ Each design has a folder under `workspace/<design id>/` with:
 
 ## Known limits
 - LangSmith receives traces of every run, including prompts, code and images. Set `LANGSMITH_TRACING=false` to keep everything on the machine.
-- The code check is a speed bump, not a sandbox. The real boundary is running on an isolated VM that holds no personal data or keys other than the OpenRouter key in `.env`. Restrict that VM's outbound network access where you can.
 - The instruction to treat text inside images and tool results as data is a prompt rule, not code enforcement.
 - The agent can still modify or delete work inside the open SOLIDWORKS document.
 - Not yet run against the hackathon Trap Pack. Results will go in `TRAP_PACK_RESULTS.md`.
